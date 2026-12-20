@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 import pandas as pd
 
 from cooling_load.config import DataConfig
+from cooling_load.preprocessing import numeric_columns
 
 
 class DataValidationError(ValueError):
@@ -39,18 +40,17 @@ def validate_raw_data(frame: pd.DataFrame, config: DataConfig) -> ValidationRepo
     ]
     duplicate_keys = int(keys.duplicated().sum())
 
-    numeric_columns = [config.target_column, *config.required_columns[3:]]
     non_numeric = [
         column
-        for column in numeric_columns
-        if column in frame and pd.to_numeric(frame[column], errors="coerce").notna().sum() == 0
+        for column in numeric_columns(config)
+        if pd.to_numeric(frame[column], errors="coerce").notna().sum() == 0
     ]
     if non_numeric:
         raise DataValidationError(f"Columns expected to be numeric: {non_numeric}")
     if invalid_timestamps:
         raise DataValidationError(f"Found {invalid_timestamps} invalid timestamps.")
     if frame[config.entity_column].isna().any():
-        raise DataValidationError("building_id contains missing values.")
+        raise DataValidationError(f"{config.entity_column} contains missing values.")
 
     return ValidationReport(
         rows=len(frame),

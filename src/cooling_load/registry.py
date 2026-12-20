@@ -37,7 +37,9 @@ def _s3_client(profile: str | None = None):
     try:
         import boto3
     except ImportError as exc:
-        raise RuntimeError("Install the project with the 'aws' extra to use the S3 registry.") from exc
+        raise RuntimeError(
+            "Install the project with the 'aws' extra to use the S3 registry."
+        ) from exc
     session = boto3.Session(profile_name=profile) if profile else boto3.Session()
     return session.client("s3")
 
@@ -117,6 +119,6 @@ def download_model_bundle(
     s3.download_file(bucket, key, os.fspath(partial))
     if expected_sha256 and sha256_file(partial) != expected_sha256:
         partial.unlink(missing_ok=True)
-        raise IOError(f"Checksum verification failed for {uri}")
+        raise OSError(f"Checksum verification failed for {uri}")
     partial.replace(target)
     return target

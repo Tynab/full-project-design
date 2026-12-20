@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from pathlib import Path
 
 import pandas as pd
 
@@ -63,7 +62,13 @@ def run_feature_engineering(config: ProjectConfig, cleaned: pd.DataFrame) -> pd.
 def run_training(config: ProjectConfig, featured: pd.DataFrame) -> dict[str, object]:
     timestamp = config.data.timestamp_column
     target = config.data.target_column
-    train, validation, test = temporal_holdout(featured, timestamp)
+    # Preprocessing keeps hours without ground truth as NaN on purpose. They
+    # still feed the lag features of later rows, but they cannot be training
+    # labels or test rows: scikit-learn rejects NaN targets.
+    labelled = featured.loc[featured[target].notna()].reset_index(drop=True)
+    if labelled.empty:
+        raise ValueError(f"No rows with a known {target}; nothing to train on.")
+    train, validation, test = temporal_holdout(labelled, timestamp)
 
     clusterer = OperatingRegimeClusterer(
         feature_columns=config.clustering.features,

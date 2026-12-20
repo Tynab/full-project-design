@@ -2,12 +2,17 @@ services:
   api:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       MODEL_PATH: /app/models/champion.joblib
+      # When MODEL_S3_URI is set the API downloads the model into this writable
+      # path, because ./models is mounted read-only.
+      MODEL_CACHE_PATH: /tmp/model-cache/champion.joblib
       MODEL_S3_URI: ${MODEL_S3_URI:-}
       MODEL_SHA256: ${MODEL_SHA256:-}
-      COOLING_LOAD_CONFIG: /app/configs/base.yaml
     volumes:
       - ./models:/app/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp
     restart: unless-stopped

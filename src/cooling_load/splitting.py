@@ -45,7 +45,9 @@ class ExpandingTimestampSplit:
             train_end = first_validation + fold * fold_size
             validation_end = len(unique) if fold == self.n_splits - 1 else train_end + fold_size
             train_mask = timestamps < unique[train_end]
-            validation_mask = (timestamps >= unique[train_end]) & (timestamps <= unique[validation_end - 1])
+            validation_mask = (timestamps >= unique[train_end]) & (
+                timestamps <= unique[validation_end - 1]
+            )
             yield np.flatnonzero(train_mask), np.flatnonzero(validation_mask)
 
     def get_n_splits(self, X=None, y=None, groups=None) -> int:

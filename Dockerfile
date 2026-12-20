@@ -4,8 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PYTHONPATH=/app/src \
-    MODEL_PATH=/app/models/champion.joblib \
-    COOLING_LOAD_CONFIG=/app/configs/base.yaml
+    MODEL_PATH=/app/models/champion.joblib
 
 WORKDIR /app
 
@@ -18,7 +17,9 @@ COPY configs configs
 COPY src src
 COPY models models
 
-RUN chown -R app:app /app
+# Source stays owned by root; only the model directory is writable by the app
+# user (for an S3 download when no MODEL_CACHE_PATH is set).
+RUN chown -R app:app /app/models
 USER app
 
 EXPOSE 8000

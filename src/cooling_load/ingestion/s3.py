@@ -78,7 +78,7 @@ def download_prefix(
             client.download_file(bucket, key, os.fspath(partial))
             if partial.stat().st_size != expected_size:
                 partial.unlink(missing_ok=True)
-                raise IOError(f"Size verification failed for s3://{bucket}/{key}")
+                raise OSError(f"Size verification failed for s3://{bucket}/{key}")
             partial.replace(local_path)
         return DownloadedObject(
             key=key,

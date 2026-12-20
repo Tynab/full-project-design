@@ -8,28 +8,61 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 
+from cooling_load import __version__
 from cooling_load.api.schemas import ForecastRequest, ForecastResponse, ModelInfoResponse
 from cooling_load.api.service import ForecastService
 from cooling_load.artifacts import load_bundle
 from cooling_load.registry import download_model_bundle
 
+MODEL_NOT_LOADED = "Model artifact is not loaded."
+
+
+def _resolve_model_path() -> Path:
+    """Return the local model file, downloading it from S3 first when configured.
+
+    A joblib bundle is a pickle: loading it runs code. An S3 download is
+    therefore only accepted together with the SHA-256 published next to it.
+    The download goes to ``MODEL_CACHE_PATH`` (default: ``MODEL_PATH``) so a
+    read-only ``models/`` mount keeps working.
+    """
+
+    model_path = Path(os.getenv("MODEL_PATH", "models/champion.joblib"))
+    model_s3_uri = os.getenv("MODEL_S3_URI")
+    if not model_s3_uri:
+        return model_path
+
+    expected_sha256 = os.getenv("MODEL_SHA256")
+    if not expected_sha256:
+        raise RuntimeError(
+            "MODEL_S3_URI is set but MODEL_SHA256 is empty. Copy the sha256 value "
+            "from the model's metadata.json so the downloaded artifact can be verified."
+        )
+    cache_path = Path(os.getenv("MODEL_CACHE_PATH") or model_path)
+    return download_model_bundle(
+        model_s3_uri,
+        cache_path,
+        profile=os.getenv("AWS_PROFILE") or None,
+        expected_sha256=expected_sha256,
+    )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    model_path = Path(os.getenv("MODEL_PATH", "models/champion.joblib"))
-    model_s3_uri = os.getenv("MODEL_S3_URI")
-    if model_s3_uri:
-        download_model_bundle(
-            model_s3_uri,
-            model_path,
-            profile=os.getenv("AWS_PROFILE") or None,
-            expected_sha256=os.getenv("MODEL_SHA256") or None,
-        )
-    app.state.forecast_service = ForecastService(load_bundle(model_path)) if model_path.exists() else None
+    model_path = _resolve_model_path()
+    app.state.forecast_service = (
+        ForecastService(load_bundle(model_path)) if model_path.exists() else None
+    )
     yield
 
 
-app = FastAPI(title="Cooling Load Forecasting API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Cooling Load Forecasting API", version=__version__, lifespan=lifespan)
+
+
+def _service(request: Request) -> ForecastService:
+    service = getattr(request.app.state, "forecast_service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail=MODEL_NOT_LOADED)
+    return service
 
 
 @app.get("/health/live")
@@ -39,17 +72,13 @@ def liveness() -> dict[str, str]:
 
 @app.get("/health/ready")
 def readiness(request: Request) -> dict[str, str]:
-    if request.app.state.forecast_service is None:
-        raise HTTPException(status_code=503, detail="Model artifact is not loaded.")
+    _service(request)
     return {"status": "ready"}
 
 
 @app.get("/model-info", response_model=ModelInfoResponse)
 def model_info(request: Request) -> ModelInfoResponse:
-    service = request.app.state.forecast_service
-    if service is None:
-        raise HTTPException(status_code=503, detail="Model artifact is not loaded.")
-    bundle = service.bundle
+    bundle = _service(request).bundle
     return ModelInfoResponse(
         model_name=bundle.model_name,
         created_at=bundle.created_at,
@@ -60,9 +89,7 @@ def model_info(request: Request) -> ModelInfoResponse:
 
 @app.post("/forecast", response_model=ForecastResponse)
 def forecast(payload: ForecastRequest, request: Request) -> ForecastResponse:
-    service = request.app.state.forecast_service
-    if service is None:
-        raise HTTPException(status_code=503, detail="Model artifact is not loaded.")
+    service = _service(request)
     try:
         observations = [item.model_dump() for item in payload.observations]
         return ForecastResponse(**service.forecast(observations))
