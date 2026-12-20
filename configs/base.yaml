@@ -8,6 +8,10 @@ paths:
   feature_data: data/processed/model_features.csv
   manifest: data/manifests/ingestion_manifest.json
   model: models/champion.joblib
+  # Written instead of the champion when a run fails the promotion gate.
+  candidate_model: models/candidate.joblib
+  # Sensor clipping bounds learned on the training period, copied into the bundle.
+  clip_bounds: data/interim/clip_bounds.json
   metrics: reports/metrics.json
   eda_report_dir: reports/figures/eda
   eda_summary: reports/eda_summary.json
@@ -45,6 +49,9 @@ preprocessing:
 
 features:
   forecast_horizon_hours: 3
+  # Local clock of the buildings for hour/weekday/weekend features, e.g.
+  # Asia/Hong_Kong. Timestamps stay UTC for sorting and lags.
+  calendar_timezone: UTC
   target_lags: [3, 24, 48, 168]
   rolling_windows: [6, 24, 168]
   sensor_columns:
@@ -69,8 +76,22 @@ clustering:
 training:
   validation_periods: 3
   min_train_fraction: 0.5
+  # Chronological holdout. Sensor clipping is fitted on the first
+  # 1 - validation_fraction - test_fraction of the timeline.
+  validation_fraction: 0.15
+  test_fraction: 0.15
   scoring: neg_root_mean_squared_error
-  search_iterations: 8
+  # Each model family has 4 predefined parameter sets.
+  search_iterations: 4
+
+# A new model replaces models/champion.joblib (and the registry's latest.json)
+# only when it beats the seasonal baselines and the current champion on the
+# test period. Otherwise it is saved as paths.candidate_model.
+promotion:
+  enabled: true
+  baseline_lags: [24, 168]
+  compare_with_current_champion: true
+  min_relative_improvement: 0.0
 
 api:
   title: Cooling Load Forecasting API

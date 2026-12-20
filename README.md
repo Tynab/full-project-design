@@ -27,6 +27,9 @@ lag/rolling/HVAC features
 temporal CV → chọn họ model tốt nhất → tuning đúng họ model đã chọn
       │
       ▼
+promotion gate: thắng seasonal baseline và champion hiện tại?
+      │
+      ▼
 versioned model bundle
       │
       ├── FastAPI / Docker
@@ -72,6 +75,7 @@ make pipeline   # chạy 00–06, lưu notebook đã chạy vào reports/
 make sample     # chỉ tạo dữ liệu synthetic vào data/raw/cooling_load.csv
 make notebooks  # mở JupyterLab
 make api        # chạy FastAPI tại http://127.0.0.1:8000 sau khi model đã được train
+make lock       # cập nhật requirements-api.lock sau khi sửa requirements-api.txt
 ```
 
 Không dùng Make (ví dụ trên Windows không có GNU Make):
@@ -128,8 +132,10 @@ Nếu dữ liệu challenge có tên cột khác, thực hiện mapping ở adap
 ## Chống leakage
 
 - Split theo timestamp, không random split.
-- Feature target và sensor đều bị shift ít nhất bằng forecast horizon.
+- Model chỉ dùng feature đã biết tại thời điểm dự báo: lag/rolling của target, sensor lag đúng bằng forecast horizon, feature lịch, one-hot tòa nhà và regime. `model_feature_columns` là allow-list, nên cột sensor gốc của cùng giờ (và mọi cột lạ trong dữ liệu nguồn) không bao giờ thành feature. `tests/test_leakage.py` so sánh điểm offline với dự báo thật qua `ForecastService` để giữ điều này.
 - Rolling feature được tính sau khi shift.
+- Ngưỡng clip sensor chỉ được học trên phần train của timeline (`1 - validation_fraction - test_fraction`), lưu vào model bundle và được API áp dụng y hệt.
+- Feature giờ, thứ, cuối tuần tính theo `features.calendar_timezone` (giờ địa phương của tòa nhà); sắp xếp và lag vẫn theo UTC.
 - K-Means chỉ fit trên training set rồi mới transform validation/test.
 - Test set chỉ được đánh giá sau khi chọn và tune model.
 - Giờ không có ground truth vẫn được giữ để tính lag cho các giờ sau, nhưng bị loại khỏi tập train/validation/test.
@@ -151,7 +157,7 @@ Endpoints:
 - `POST /forecast`
 - `GET /docs`
 
-`POST /forecast` nhận lịch sử của đúng một tòa nhà, từ 24 đến 1.344 quan sát (8 tuần). Nên gửi ít nhất 168 giờ để đầy đủ lag/rolling feature; model vẫn có imputer để xử lý những history ngắn hơn. Timestamp không có múi giờ được hiểu là UTC; các quan sát lệch giờ (ví dụ 10:10) được gộp vào giờ chứa nó như lúc train.
+`POST /forecast` nhận lịch sử của đúng một tòa nhà, từ 24 đến 1.344 quan sát, và khoảng thời gian từ quan sát đầu đến cuối không quá 1.344 giờ (8 tuần); request trải dài hơn trả `422`. Nên gửi ít nhất 168 giờ để đầy đủ lag/rolling feature; model vẫn có imputer để xử lý những history ngắn hơn. Timestamp không có múi giờ được hiểu là UTC; các quan sát lệch giờ (ví dụ 10:10) được gộp vào giờ chứa nó như lúc train.
 
 Tòa nhà phải nằm trong số tòa nhà model đã học; tòa nhà lạ trả về `422` thay vì một dự báo không có cơ sở. Kết quả là tải làm mát tại `forecast_timestamp` = giờ cuối cùng trong request + horizon.
 
@@ -172,7 +178,15 @@ Cũng có thể thử trên `http://127.0.0.1:8000/docs`, hoặc xem notebook `0
 
 ## Lưu model bundle lên S3
 
-Với scikit-learn, artifact cần triển khai không chỉ là trọng số. File `champion.joblib` chứa estimator, imputer, K-Means clusterer, feature schema, config snapshot và metrics. Bật model registry trong `configs/base.yaml`:
+Với scikit-learn, artifact cần triển khai không chỉ là trọng số. File `champion.joblib` chứa estimator, imputer, K-Means clusterer, feature schema, ngưỡng clip sensor, config snapshot, metrics và phiên bản Python/numpy/pandas/scikit-learn lúc train. API từ chối khởi động nếu scikit-learn khác phiên bản hoặc numpy/pandas khác major.minor, vì bundle là pickle.
+
+### Promotion gate
+
+Mỗi lần train, model mới chỉ thay `models/champion.joblib` (và `latest.json` trên S3) khi RMSE trên test period thấp hơn cả hai seasonal baseline (giá trị 24 giờ và 168 giờ trước) và không tệ hơn champion hiện tại. Champion cũ được chấm như API thấy nó: cột sensor cùng giờ bị để trống. Nếu không đạt, model được lưu ở `models/candidate.joblib` và lý do nằm trong `reports/metrics.json` → `promotion`. Cấu hình ở mục `promotion` của `configs/base.yaml`.
+
+### Bật model registry
+
+Bật model registry trong `configs/base.yaml`:
 
 ```yaml
 model_registry:
@@ -183,7 +197,7 @@ model_registry:
   server_side_encryption: AES256
 ```
 
-Notebook training sẽ luôn ghi model local bằng atomic replace trước, rồi publish:
+Khi model qua promotion gate, notebook training ghi model local bằng atomic replace trước, rồi publish:
 
 ```text
 s3://your-model-bucket/cooling-load/models/
@@ -228,7 +242,7 @@ docker compose up --build
 curl http://127.0.0.1:8000/health/ready
 ```
 
-Container chạy bằng non-root user, filesystem read-only (chỉ `/tmp` ghi được) và chỉ mở cổng trên `127.0.0.1`. Model được mount read-only để có thể thay artifact mà không rebuild source image. Muốn mở API ra mạng LAN, sửa `ports` trong `docker-compose.yaml` thành `"8000:8000"` và đặt API sau reverse proxy có xác thực: API không có lớp xác thực riêng.
+Image cài dependency từ `requirements-api.lock` (phiên bản chính xác kèm hash, `pip --require-hashes`) trên base image ghim digest. Container chạy bằng non-root user, filesystem read-only (chỉ `/tmp` ghi được) và chỉ mở cổng trên `127.0.0.1`. Model được mount read-only để có thể thay artifact mà không rebuild source image. Muốn mở API ra mạng LAN, sửa `ports` trong `docker-compose.yaml` thành `"8000:8000"` và đặt API sau reverse proxy có xác thực: API không có lớp xác thực riêng.
 
 ## CI
 
@@ -237,7 +251,9 @@ GitHub Actions (`.github/workflows/ci.yml`) chạy trên mỗi pull request và 
 - `lint`: `ruff check` và `ruff format --check`.
 - `tests`: pytest kèm coverage trên Python 3.11, 3.12 và 3.13.
 - `notebook-pipeline`: chạy cả bảy notebook từ dữ liệu synthetic; nếu lỗi thì tải `reports/` lên làm artifact.
-- `docker`: build image và kiểm tra `/health/live` trả 200, `/health/ready` trả 503 khi chưa có model.
+- `docker`: kiểm tra `requirements-api.lock` khớp `requirements-api.txt`, build image và kiểm tra `/health/live` trả 200, `/health/ready` trả 503 khi chưa có model.
+
+Action được ghim theo commit SHA. Dependabot (`.github/dependabot.yml`) mở PR cập nhật pip, GitHub Actions và Docker base image mỗi Chủ nhật. Khi PR của Dependabot đổi `requirements-api.txt`, chạy `make lock` để cập nhật lock file.
 
 ## Bảo trì model
 
@@ -245,7 +261,7 @@ GitHub Actions (`.github/workflows/ci.yml`) chạy trên mỗi pull request và 
 - Khi có ground truth, tính MAE/RMSE/WAPE theo tòa nhà và regime.
 - Cảnh báo khi PSI ≥ 0.1; cân nhắc retrain khi PSI ≥ 0.25.
 - Lưu `model_name`, `created_at`, metrics và config snapshot trong model bundle.
-- Chỉ promote model mới khi vượt seasonal baseline và champion hiện tại trên temporal holdout.
+- Promotion gate trong `run_training` chỉ promote model mới khi vượt seasonal baseline và champion hiện tại trên temporal holdout.
 
 ## Lưu ý dữ liệu
 

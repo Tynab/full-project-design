@@ -61,3 +61,18 @@ def test_request_with_two_buildings_is_rejected(service, history):
 
 def test_known_buildings_come_from_training_dummies(service):
     assert service.known_buildings == {"A", "B"}
+
+
+def test_history_spanning_too_long_is_rejected(service, history):
+    spread = history.head(30).copy()
+    spread["timestamp"] = pd.date_range("1990-01-01", periods=30, freq="365D", tz="UTC")
+    with pytest.raises(ValueError, match="span"):
+        service.forecast(spread.to_dict(orient="records"))
+
+
+def test_service_clips_sensors_with_training_bounds(service, history):
+    bounds = service.clip_bounds["A"]["chilled_water_flow_m3h"]
+    spiked = history.copy()
+    spiked.loc[spiked.index[-1], "chilled_water_flow_m3h"] = 1e6
+    row = _engineered_row(service, spiked)
+    assert row["chilled_water_flow_m3h_lag_3"] == pytest.approx(bounds[1])

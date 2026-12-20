@@ -26,7 +26,7 @@ class CoolingLoadFeatureBuilder:
         result[timestamp] = pd.to_datetime(result[timestamp], utc=True)
         result = result.sort_values([entity, timestamp])
 
-        dt = result[timestamp].dt
+        dt = result[timestamp].dt.tz_convert(self.features.calendar_timezone).dt
         result["hour_sin"] = np.sin(2 * np.pi * dt.hour / 24)
         result["hour_cos"] = np.cos(2 * np.pi * dt.hour / 24)
         result["dow_sin"] = np.sin(2 * np.pi * dt.dayofweek / 7)
@@ -69,6 +69,40 @@ class CoolingLoadFeatureBuilder:
         return {"data": asdict(self.data), "features": asdict(self.features)}
 
 
-def model_feature_columns(frame: pd.DataFrame, data: DataConfig) -> list[str]:
-    excluded = {data.timestamp_column, data.entity_column, data.target_column, "operating_regime"}
-    return [column for column in frame.columns if column not in excluded]
+CALENDAR_FEATURES = (
+    "hour_sin",
+    "hour_cos",
+    "dow_sin",
+    "dow_cos",
+    "month_sin",
+    "month_cos",
+    "is_weekend",
+)
+HVAC_FEATURES = ("water_temperature_delta_c", "thermal_load_proxy")
+BUILDING_PREFIX = "building_"
+
+
+def model_feature_columns(
+    frame: pd.DataFrame, data: DataConfig, features: FeatureConfig
+) -> list[str]:
+    """Return the columns known ``forecast_horizon_hours`` before the target hour.
+
+    This is an allow-list on purpose. The raw sensor columns of a row describe
+    the same hour as its target; at forecast time they do not exist yet, so the
+    API leaves them empty. Any column the feature builder did not derive from
+    lagged data (raw sensors, extra source columns) is therefore never a feature.
+    """
+
+    target = data.target_column
+    horizon = features.forecast_horizon_hours
+    allowed = set(CALENDAR_FEATURES) | set(HVAC_FEATURES)
+    allowed |= {f"{target}_lag_{lag}" for lag in set(features.target_lags) | {horizon}}
+    for window in features.rolling_windows:
+        allowed |= {f"{target}_mean_{window}", f"{target}_std_{window}"}
+    allowed |= {f"{column}_lag_{horizon}" for column in features.sensor_columns}
+    return [
+        column
+        for column in frame.columns
+        if column in allowed
+        or (column != data.entity_column and str(column).startswith(BUILDING_PREFIX))
+    ]

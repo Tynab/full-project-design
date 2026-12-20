@@ -4,6 +4,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from cooling_load.api.service import MAX_HISTORY_HOURS
+
 
 class SensorObservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -21,9 +23,9 @@ class SensorObservation(BaseModel):
 
 
 # 168 hours feed the longest lag; the upper bound (8 weeks) keeps one request
-# from tying up a worker.
+# from tying up a worker. The service also limits the time span.
 MIN_OBSERVATIONS = 24
-MAX_OBSERVATIONS = 24 * 7 * 8
+MAX_OBSERVATIONS = MAX_HISTORY_HOURS
 
 
 class ForecastRequest(BaseModel):

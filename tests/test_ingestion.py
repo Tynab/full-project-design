@@ -53,3 +53,11 @@ def test_s3_keys_cannot_escape_the_raw_directory(tmp_path):
     assert _safe_destination(root, "raw/2025/a.csv", "raw/") == (root / "2025" / "a.csv").resolve()
     with pytest.raises(ValueError):
         _safe_destination(root, "raw/../../etc/passwd.csv", "raw/")
+
+
+def test_s3_prefix_without_trailing_slash_does_not_match_siblings(tmp_path):
+    root = tmp_path / "raw"
+    root.mkdir()
+    assert _safe_destination(root, "raw/a.csv", "raw") == (root / "a.csv").resolve()
+    with pytest.raises(ValueError, match="outside prefix"):
+        _safe_destination(root, "raw-old/a.csv", "raw")

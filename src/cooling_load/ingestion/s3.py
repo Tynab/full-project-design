@@ -22,8 +22,17 @@ class DownloadedObject:
     downloaded: bool
 
 
+def _normalise_prefix(prefix: str) -> str:
+    """S3 prefixes are string prefixes: ``raw`` also matches ``raw-old/``."""
+    prefix = prefix.lstrip("/")
+    return prefix if not prefix or prefix.endswith("/") else prefix + "/"
+
+
 def _safe_destination(root: Path, key: str, prefix: str) -> Path:
-    relative = PurePosixPath(key).relative_to(PurePosixPath(prefix))
+    prefix = _normalise_prefix(prefix)
+    if not key.startswith(prefix):
+        raise ValueError(f"Object key {key} is outside prefix {prefix}")
+    relative = PurePosixPath(key[len(prefix) :])
     if any(part in {"", ".", ".."} for part in relative.parts):
         raise ValueError(f"Unsafe S3 object key: {key}")
     destination = (root / Path(*relative.parts)).resolve()
@@ -45,6 +54,7 @@ def download_prefix(
     except ImportError as exc:
         raise RuntimeError("Install the project with the 'aws' extra to ingest from S3.") from exc
 
+    prefix = _normalise_prefix(prefix)
     session = boto3.Session(profile_name=profile) if profile else boto3.Session()
     client = session.client("s3")
     paginator = client.get_paginator("list_objects_v2")
