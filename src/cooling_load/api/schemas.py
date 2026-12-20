@@ -20,10 +20,18 @@ class SensorObservation(BaseModel):
     occupancy_proxy: float | None = Field(default=None, ge=0, le=2)
 
 
+# 168 hours feed the longest lag; the upper bound (8 weeks) keeps one request
+# from tying up a worker.
+MIN_OBSERVATIONS = 24
+MAX_OBSERVATIONS = 24 * 7 * 8
+
+
 class ForecastRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    observations: list[SensorObservation] = Field(min_length=24)
+    observations: list[SensorObservation] = Field(
+        min_length=MIN_OBSERVATIONS, max_length=MAX_OBSERVATIONS
+    )
 
 
 class ForecastResponse(BaseModel):

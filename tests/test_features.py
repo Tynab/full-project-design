@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 
 from cooling_load.config import load_config
@@ -24,4 +25,40 @@ def test_feature_builder_creates_cyclical_and_hvac_features():
     featured = CoolingLoadFeatureBuilder(config.data, config.features).transform(clean)
     assert {"hour_sin", "hour_cos", "water_temperature_delta_c", "thermal_load_proxy"}.issubset(
         featured.columns
+    )
+
+
+def test_rolling_features_match_a_direct_computation():
+    config = load_config("configs/base.yaml")
+    raw = generate_synthetic_data(periods=260, buildings=("A", "B"))
+    clean = preprocess_sensor_data(raw, config.data)
+    featured = CoolingLoadFeatureBuilder(config.data, config.features).transform(
+        clean, drop_incomplete=False
+    )
+    for building, group in clean.groupby("building_id"):
+        shifted = group.sort_values("timestamp")["cooling_load_kwh"].shift(3)
+        expected_mean = shifted.rolling(24, min_periods=8).mean().to_numpy()
+        expected_std = shifted.rolling(24, min_periods=8).std().to_numpy()
+        actual = featured[featured.building_id.eq(building)].sort_values("timestamp")
+        np.testing.assert_allclose(actual["cooling_load_kwh_mean_24"], expected_mean)
+        np.testing.assert_allclose(actual["cooling_load_kwh_std_24"], expected_std)
+
+
+def test_feature_builder_parses_timestamps_before_sorting():
+    config = load_config("configs/base.yaml")
+    raw = generate_synthetic_data(periods=200, buildings=("A",)).drop_duplicates(
+        ["timestamp", "building_id"]
+    )
+    clean = preprocess_sensor_data(raw, config.data)
+    # Same instants written in two offsets: text order differs from time order.
+    as_text = clean.copy()
+    as_text["timestamp"] = [
+        value.tz_convert("Asia/Ho_Chi_Minh").isoformat() if index % 2 else value.isoformat()
+        for index, value in enumerate(clean["timestamp"])
+    ]
+    builder = CoolingLoadFeatureBuilder(config.data, config.features)
+    from_text = builder.transform(as_text)
+    from_datetime = builder.transform(clean)
+    pd.testing.assert_series_equal(
+        from_text["cooling_load_kwh_lag_3"], from_datetime["cooling_load_kwh_lag_3"]
     )

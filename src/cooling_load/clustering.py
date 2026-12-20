@@ -31,11 +31,13 @@ class OperatingRegimeClusterer:
         )
         self.label_map_: dict[int, str] = {}
 
-    def fit(self, frame: pd.DataFrame, ordering_feature: str) -> "OperatingRegimeClusterer":
+    def fit(self, frame: pd.DataFrame, ordering_feature: str) -> OperatingRegimeClusterer:
         self._require_features(frame)
         labels = self.pipeline.fit_predict(frame[list(self.feature_columns)])
         ordering = pd.DataFrame({"cluster": labels, "value": frame[ordering_feature].to_numpy()})
-        ordered_clusters = ordering.groupby("cluster")["value"].median().sort_values().index.tolist()
+        ordered_clusters = (
+            ordering.groupby("cluster")["value"].median().sort_values().index.tolist()
+        )
         names = self._regime_names(len(ordered_clusters))
         self.label_map_ = dict(zip(ordered_clusters, names, strict=True))
         return self

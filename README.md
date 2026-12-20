@@ -1,5 +1,9 @@
 # Multi-Building Cooling Load Forecasting
 
+[![CI](https://github.com/Tynab/full-project-design/actions/workflows/ci.yml/badge.svg)](https://github.com/Tynab/full-project-design/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 Dự án production-oriented dựa trên **Global AI Challenge for Building E&M Facilities 2025**: dự báo tải làm mát liên tục cho nhiều tòa nhà, với forecast horizon mặc định 3 giờ.
 
 Notebook là nơi điều phối và trình bày thí nghiệm. Toàn bộ logic có thể tái sử dụng, kiểm thử và phục vụ API nằm trong `src/cooling_load`.
@@ -47,24 +51,36 @@ tests/                   Unit/integration tests
 
 ## Chạy từ một bản clone mới, không cần AWS
 
-Yêu cầu: Git, GNU Make và Python 3.11+.
+Yêu cầu: Git, GNU Make và Python 3.11, 3.12 hoặc 3.13 (scikit-learn 1.9 không còn hỗ trợ 3.10).
 
 ```bash
-git clone <repository-url>
-cd <repository-directory>
+git clone https://github.com/Tynab/full-project-design.git
+cd full-project-design
 make setup
 make verify
 ```
 
-`make setup` tự tạo `.venv` và cài toàn bộ dependency. `make verify` chạy test, sau đó thực thi tuần tự bảy notebook. Vì cấu hình mặc định là `ingestion.mode: local`, notebook đầu tiên tự tạo dữ liệu synthetic khi `data/raw/cooling_load.csv` chưa tồn tại. Không cần AWS account để xác minh repository.
+`make setup` tự tạo `.venv` và cài toàn bộ dependency, kể cả `ruff`. `make verify` chạy lint, test, sau đó thực thi tuần tự bảy notebook (khoảng 1 phút trên máy 4 nhân). Vì cấu hình mặc định là `ingestion.mode: local`, notebook đầu tiên tự tạo dữ liệu synthetic khi `data/raw/cooling_load.csv` chưa tồn tại. Không cần AWS account để xác minh repository.
 
 Các lệnh thường dùng:
 
 ```bash
+make lint       # ruff check + ruff format --check
+make format     # tự sửa lint và format
 make test       # unit và integration tests
 make pipeline   # chạy 00–06, lưu notebook đã chạy vào reports/
+make sample     # chỉ tạo dữ liệu synthetic vào data/raw/cooling_load.csv
 make notebooks  # mở JupyterLab
-make api        # chạy FastAPI sau khi model đã được train
+make api        # chạy FastAPI tại http://127.0.0.1:8000 sau khi model đã được train
+```
+
+Không dùng Make (ví dụ trên Windows không có GNU Make):
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -e '.[aws,api,notebooks,test,dev]'   # Windows: .venv\Scripts\pip
+.venv/bin/python -m pytest
+.venv/bin/python scripts/run_notebooks.py
 ```
 
 Pipeline chạy notebook theo thứ tự:
@@ -116,7 +132,8 @@ Nếu dữ liệu challenge có tên cột khác, thực hiện mapping ở adap
 - Rolling feature được tính sau khi shift.
 - K-Means chỉ fit trên training set rồi mới transform validation/test.
 - Test set chỉ được đánh giá sau khi chọn và tune model.
-- API gọi lại đúng `CoolingLoadFeatureBuilder` đã dùng khi train.
+- Giờ không có ground truth vẫn được giữ để tính lag cho các giờ sau, nhưng bị loại khỏi tập train/validation/test.
+- API đưa lịch sử về cùng lưới giờ như lúc train (`align_to_frequency`) rồi gọi lại đúng `CoolingLoadFeatureBuilder`, nên lag 3 luôn là đúng 3 giờ kể cả khi request thiếu vài giờ.
 
 ## API
 
@@ -134,7 +151,24 @@ Endpoints:
 - `POST /forecast`
 - `GET /docs`
 
-`POST /forecast` nhận lịch sử của đúng một tòa nhà. Nên gửi ít nhất 168 giờ để đầy đủ lag/rolling feature; model vẫn có imputer để xử lý những history ngắn hơn.
+`POST /forecast` nhận lịch sử của đúng một tòa nhà, từ 24 đến 1.344 quan sát (8 tuần). Nên gửi ít nhất 168 giờ để đầy đủ lag/rolling feature; model vẫn có imputer để xử lý những history ngắn hơn. Timestamp không có múi giờ được hiểu là UTC; các quan sát lệch giờ (ví dụ 10:10) được gộp vào giờ chứa nó như lúc train.
+
+Tòa nhà phải nằm trong số tòa nhà model đã học; tòa nhà lạ trả về `422` thay vì một dự báo không có cơ sở. Kết quả là tải làm mát tại `forecast_timestamp` = giờ cuối cùng trong request + horizon.
+
+Ví dụ gửi 200 giờ lịch sử của tòa nhà `A` (sau khi đã chạy `make pipeline` và `make api`):
+
+```bash
+.venv/bin/python - <<'PY'
+import httpx, pandas as pd
+
+history = pd.read_csv("data/interim/cooling_load_clean.csv")
+history = history[history.building_id == "A"].tail(200)
+rows = history.astype(object).where(history.notna(), None).to_dict("records")
+print(httpx.post("http://127.0.0.1:8000/forecast", json={"observations": rows}).json())
+PY
+```
+
+Cũng có thể thử trên `http://127.0.0.1:8000/docs`, hoặc xem notebook `05_evaluation_inference.ipynb` gọi cùng service bằng 200 giờ lịch sử.
 
 ## Lưu model bundle lên S3
 
@@ -170,16 +204,40 @@ export MODEL_PATH=models/champion.joblib
 make api
 ```
 
+`MODEL_SHA256` là bắt buộc khi đặt `MODEL_S3_URI`: file `.joblib` là pickle, nạp nó là chạy code, nên API từ chối khởi động nếu không có checksum để đối chiếu. Checksum sai thì file tải về bị xóa và model cũ (nếu có) giữ nguyên.
+
 Local dùng AWS profile. Trên ECS, EKS hoặc EC2, để `AWS_PROFILE` trống và cấp IAM role có `s3:GetObject` cho model prefix. Role dùng để training cần thêm `s3:PutObject`; bucket nên bật versioning và chặn public access.
+
+## Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `MODEL_PATH` | `models/champion.joblib` | Model bundle local mà API nạp khi startup. |
+| `MODEL_S3_URI` | trống | Nếu đặt, API tải model từ S3 trước khi nạp. |
+| `MODEL_SHA256` | trống | SHA-256 trong `metadata.json`; bắt buộc khi có `MODEL_S3_URI`. |
+| `MODEL_CACHE_PATH` | bằng `MODEL_PATH` | Nơi lưu file tải từ S3. Docker Compose đặt `/tmp/model-cache/...` vì `models/` mount read-only. |
+| `AWS_PROFILE` | trống | Profile AWS khi chạy local; để trống trên ECS/EKS/EC2 để dùng IAM role. |
+
+Sao chép `.env.example` thành `.env` để Docker Compose tự đọc. Với `make api`, export biến trong shell.
 
 ## Docker
 
 ```bash
+make pipeline            # hoặc chạy notebook 04 để có models/champion.joblib
 docker compose up --build
-curl http://localhost:8000/health/ready
+curl http://127.0.0.1:8000/health/ready
 ```
 
-Container chạy bằng non-root user. Model được mount read-only để có thể thay artifact mà không rebuild source image.
+Container chạy bằng non-root user, filesystem read-only (chỉ `/tmp` ghi được) và chỉ mở cổng trên `127.0.0.1`. Model được mount read-only để có thể thay artifact mà không rebuild source image. Muốn mở API ra mạng LAN, sửa `ports` trong `docker-compose.yaml` thành `"8000:8000"` và đặt API sau reverse proxy có xác thực: API không có lớp xác thực riêng.
+
+## CI
+
+GitHub Actions (`.github/workflows/ci.yml`) chạy trên mỗi pull request và mỗi lần push lên `main`:
+
+- `lint`: `ruff check` và `ruff format --check`.
+- `tests`: pytest kèm coverage trên Python 3.11, 3.12 và 3.13.
+- `notebook-pipeline`: chạy cả bảy notebook từ dữ liệu synthetic; nếu lỗi thì tải `reports/` lên làm artifact.
+- `docker`: build image và kiểm tra `/health/live` trả 200, `/health/ready` trả 503 khi chưa có model.
 
 ## Bảo trì model
 
@@ -191,4 +249,10 @@ Container chạy bằng non-root user. Model được mount read-only để có 
 
 ## Lưu ý dữ liệu
 
-File do `make sample` tạo là dữ liệu synthetic để toàn bộ repository chạy được ngay. Nó không phải dữ liệu chính thức của cuộc thi. Khi dùng dữ liệu thật, giữ nguyên schema canonical và thay nguồn trong cấu hình.
+File do `make sample` (hoặc notebook 00) tạo là dữ liệu synthetic để toàn bộ repository chạy được ngay. Nó không phải dữ liệu chính thức của cuộc thi, nên các metric trong `reports/metrics.json` chỉ chứng minh pipeline chạy đúng chứ không phản ánh chất lượng trên dữ liệu thật. Khi dùng dữ liệu thật, giữ nguyên schema canonical và thay nguồn trong cấu hình.
+
+`analysis_functions/` và `processing_functions/` là code EDA/preprocessing cũ được giữ nguyên để tham khảo; pipeline chính không phụ thuộc vào chúng (trừ `DataInspector` trong notebook 01) và lint bỏ qua hai thư mục này.
+
+## License
+
+[MIT](LICENSE).

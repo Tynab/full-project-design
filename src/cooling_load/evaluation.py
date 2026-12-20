@@ -14,7 +14,9 @@ def regression_metrics(y_true, y_pred) -> dict[str, float]:
     return {
         "mae": float(mean_absolute_error(actual, predicted)),
         "rmse": float(mean_squared_error(actual, predicted) ** 0.5),
-        "wape": float(np.abs(actual - predicted).sum() / denominator) if denominator else float("nan"),
+        "wape": float(np.abs(actual - predicted).sum() / denominator)
+        if denominator
+        else float("nan"),
         "r2": float(r2_score(actual, predicted)),
     }
 
@@ -27,5 +29,10 @@ def metrics_by_group(
 ) -> pd.DataFrame:
     rows = []
     for name, group in frame.groupby(group_column):
-        rows.append({group_column: name, **regression_metrics(group[actual_column], group[prediction_column])})
+        rows.append(
+            {
+                group_column: name,
+                **regression_metrics(group[actual_column], group[prediction_column]),
+            }
+        )
     return pd.DataFrame(rows).sort_values(group_column).reset_index(drop=True)

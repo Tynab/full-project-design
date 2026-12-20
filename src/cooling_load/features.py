@@ -20,8 +20,11 @@ class CoolingLoadFeatureBuilder:
         entity = self.data.entity_column
         target = self.data.target_column
         horizon = self.features.forecast_horizon_hours
-        result = frame.copy().sort_values([entity, timestamp])
+        result = frame.copy()
+        # Parse before sorting: string timestamps with different offsets do not
+        # sort chronologically, and lags are row shifts inside each building.
         result[timestamp] = pd.to_datetime(result[timestamp], utc=True)
+        result = result.sort_values([entity, timestamp])
 
         dt = result[timestamp].dt
         result["hour_sin"] = np.sin(2 * np.pi * dt.hour / 24)
@@ -35,17 +38,17 @@ class CoolingLoadFeatureBuilder:
         grouped_target = result.groupby(entity, sort=False)[target]
         for lag in sorted(set(self.features.target_lags) | {horizon}):
             result[f"{target}_lag_{lag}"] = grouped_target.shift(lag)
+        shifted = grouped_target.shift(horizon).groupby(result[entity], sort=False)
         for window in self.features.rolling_windows:
-            shifted = grouped_target.shift(horizon)
-            result[f"{target}_mean_{window}"] = shifted.groupby(result[entity]).transform(
-                lambda series: series.rolling(window, min_periods=max(2, window // 3)).mean()
-            )
-            result[f"{target}_std_{window}"] = shifted.groupby(result[entity]).transform(
-                lambda series: series.rolling(window, min_periods=max(2, window // 3)).std()
-            )
+            min_periods = max(2, window // 3)
+            rolling = shifted.rolling(window, min_periods=min_periods)
+            result[f"{target}_mean_{window}"] = rolling.mean().droplevel(0)
+            result[f"{target}_std_{window}"] = rolling.std().droplevel(0)
 
         for column in self.features.sensor_columns:
-            result[f"{column}_lag_{horizon}"] = result.groupby(entity, sort=False)[column].shift(horizon)
+            result[f"{column}_lag_{horizon}"] = result.groupby(entity, sort=False)[column].shift(
+                horizon
+            )
 
         supply = f"chilled_water_supply_c_lag_{horizon}"
         returned = f"chilled_water_return_c_lag_{horizon}"
