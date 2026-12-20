@@ -36,3 +36,21 @@ def metrics_by_group(
             }
         )
     return pd.DataFrame(rows).sort_values(group_column).reset_index(drop=True)
+
+
+def seasonal_naive_predictions(
+    frame: pd.DataFrame, target_column: str, lags: list[int] | tuple[int, ...]
+) -> dict[str, pd.Series]:
+    """Predict each hour with the observed load ``lag`` hours earlier.
+
+    These use the lag features the builder already created, so they are known
+    at forecast time exactly like the model's inputs.
+    """
+
+    predictions: dict[str, pd.Series] = {}
+    for lag in lags:
+        column = f"{target_column}_lag_{lag}"
+        if column not in frame:
+            raise ValueError(f"Baseline needs feature {column}; add {lag} to features.target_lags.")
+        predictions[f"seasonal_lag_{lag}"] = frame[column]
+    return predictions

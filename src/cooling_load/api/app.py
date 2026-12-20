@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,10 +12,11 @@ from fastapi import FastAPI, HTTPException, Request
 from cooling_load import __version__
 from cooling_load.api.schemas import ForecastRequest, ForecastResponse, ModelInfoResponse
 from cooling_load.api.service import ForecastService
-from cooling_load.artifacts import load_bundle
+from cooling_load.artifacts import ModelBundle, library_mismatches, load_bundle
 from cooling_load.registry import download_model_bundle
 
 MODEL_NOT_LOADED = "Model artifact is not loaded."
+logger = logging.getLogger(__name__)
 
 
 def _resolve_model_path() -> Path:
@@ -46,11 +48,27 @@ def _resolve_model_path() -> Path:
     )
 
 
+def _load_checked_bundle(model_path: Path) -> ModelBundle:
+    """Load the bundle and refuse to serve it with incompatible libraries."""
+
+    bundle = load_bundle(model_path)
+    errors, warnings = library_mismatches(bundle)
+    for message in warnings:
+        logger.warning("Model library check: %s", message)
+    if errors:
+        raise RuntimeError(
+            "The model bundle was built with incompatible library versions: "
+            + "; ".join(errors)
+            + ". Rebuild the image from the lock file or retrain the model."
+        )
+    return bundle
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     model_path = _resolve_model_path()
     app.state.forecast_service = (
-        ForecastService(load_bundle(model_path)) if model_path.exists() else None
+        ForecastService(_load_checked_bundle(model_path)) if model_path.exists() else None
     )
     yield
 

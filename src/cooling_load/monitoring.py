@@ -18,8 +18,14 @@ def population_stability_index(
         return float("nan")
     edges = np.unique(np.quantile(reference_values, np.linspace(0, 1, bins + 1)))
     if len(edges) < 3:
-        return 0.0
-    edges[0], edges[-1] = -np.inf, np.inf
+        # Quantiles collapse when the reference is (nearly) constant. Give each
+        # reference value its own narrow bin and everything else the gaps, so a
+        # shift away from the constant still shows up instead of reading 0.
+        values = np.unique(reference_values)
+        around = np.concatenate([np.nextafter(values, -np.inf), np.nextafter(values, np.inf)])
+        edges = np.unique(np.concatenate([[-np.inf, np.inf], around]))
+    else:
+        edges[0], edges[-1] = -np.inf, np.inf
     reference_hist = np.histogram(reference_values, bins=edges)[0] / len(reference_values)
     current_hist = np.histogram(current_values, bins=edges)[0] / len(current_values)
     reference_hist = np.clip(reference_hist, epsilon, None)

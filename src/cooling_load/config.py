@@ -24,6 +24,19 @@ class FeatureConfig:
     target_lags: tuple[int, ...]
     rolling_windows: tuple[int, ...]
     sensor_columns: tuple[str, ...]
+    # Hour, weekday and weekend flags follow the buildings' local clock, because
+    # occupancy (and therefore load) does. Lags and sorting stay in UTC.
+    calendar_timezone: str = "UTC"
+
+
+def feature_config_from_dict(feature: dict[str, Any]) -> FeatureConfig:
+    return FeatureConfig(
+        forecast_horizon_hours=int(feature["forecast_horizon_hours"]),
+        target_lags=tuple(int(value) for value in feature["target_lags"]),
+        rolling_windows=tuple(int(value) for value in feature["rolling_windows"]),
+        sensor_columns=tuple(feature["sensor_columns"]),
+        calendar_timezone=str(feature.get("calendar_timezone") or "UTC"),
+    )
 
 
 @dataclass(frozen=True)
@@ -65,12 +78,7 @@ def load_config(path: str | Path = "configs/base.yaml") -> ProjectConfig:
             frequency=data["frequency"],
             required_columns=tuple(data["required_columns"]),
         ),
-        features=FeatureConfig(
-            forecast_horizon_hours=int(feature["forecast_horizon_hours"]),
-            target_lags=tuple(int(value) for value in feature["target_lags"]),
-            rolling_windows=tuple(int(value) for value in feature["rolling_windows"]),
-            sensor_columns=tuple(feature["sensor_columns"]),
-        ),
+        features=feature_config_from_dict(feature),
         clustering=ClusteringConfig(
             n_clusters=int(clustering["n_clusters"]),
             features=tuple(clustering["features"]),

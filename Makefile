@@ -6,7 +6,7 @@ INSTALL_STAMP := $(VENV)/.installed
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
 
-.PHONY: setup install sample lint format test pipeline verify notebooks api docker-build
+.PHONY: setup install sample lint format test pipeline verify notebooks api docker-build lock
 
 setup: $(INSTALL_STAMP)
 
@@ -48,3 +48,9 @@ api: setup
 docker-build:
 	docker build -t cooling-load-api:local .
 
+
+# Pin the API image's dependencies (with hashes) after editing requirements-api.txt.
+lock: setup
+	$(VENV_PIP) install --quiet 'uv>=0.5,<1'
+	$(VENV)/bin/uv pip compile requirements-api.txt --universal --python-version 3.12 \
+		--generate-hashes -o requirements-api.lock

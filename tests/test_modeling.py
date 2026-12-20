@@ -16,7 +16,7 @@ def test_model_selection_runs_with_temporal_cv():
     featured = CoolingLoadFeatureBuilder(config.data, config.features).transform(clean)
     clusterer = OperatingRegimeClusterer(config.clustering.features, n_clusters=4)
     featured = clusterer.fit_transform(featured, "cooling_load_kwh_lag_3")
-    columns = model_feature_columns(featured, config.data)
+    columns = model_feature_columns(featured, config.data, config.features)
     result = select_model(
         featured,
         columns,

@@ -50,7 +50,16 @@ class OperatingRegimeClusterer:
         result["operating_cluster"] = labels.astype(int)
         result["operating_regime"] = pd.Series(labels, index=result.index).map(self.label_map_)
         result["cluster_distance"] = np.min(distances, axis=1)
+        # Cluster ids are labels, not quantities: give the model one indicator
+        # per regime instead of the id as a number.
+        for name in self.label_map_.values():
+            result[f"regime_{name}"] = (result["operating_regime"] == name).astype(int)
         return result
+
+    @property
+    def model_feature_columns(self) -> list[str]:
+        """Columns added by ``transform`` that the supervised model may use."""
+        return ["cluster_distance", *(f"regime_{name}" for name in self.label_map_.values())]
 
     def fit_transform(self, frame: pd.DataFrame, ordering_feature: str) -> pd.DataFrame:
         return self.fit(frame, ordering_feature).transform(frame)

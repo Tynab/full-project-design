@@ -38,3 +38,7 @@ def test_training_skips_hours_without_ground_truth(tmp_path, monkeypatch):
     bundle = load_bundle(result["model_path"])
     assert bundle.model_name == "median_baseline"
     assert (tmp_path / "reports" / "metrics.json").exists()
+    # A median predictor loses to "same hour yesterday": it must not become champion.
+    assert result["promoted"] is False
+    assert result["model_path"] == config.path("candidate_model")
+    assert not config.path("model").exists()

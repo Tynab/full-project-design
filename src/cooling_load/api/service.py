@@ -7,11 +7,14 @@ from dataclasses import dataclass
 import pandas as pd
 
 from cooling_load.artifacts import ModelBundle
-from cooling_load.config import ClusteringConfig, DataConfig, FeatureConfig
-from cooling_load.features import CoolingLoadFeatureBuilder
-from cooling_load.preprocessing import align_to_frequency
+from cooling_load.config import ClusteringConfig, DataConfig, feature_config_from_dict
+from cooling_load.features import BUILDING_PREFIX, CoolingLoadFeatureBuilder
+from cooling_load.preprocessing import align_to_frequency, apply_clip_bounds
 
-BUILDING_PREFIX = "building_"
+# 168 hours feed the longest lag; eight weeks bounds the work one request can
+# cause. The span matters as much as the count: alignment creates one row per
+# hour between the first and the last observation.
+MAX_HISTORY_HOURS = 24 * 7 * 8
 
 
 @dataclass
@@ -29,18 +32,15 @@ class ForecastService:
             frequency=data["frequency"],
             required_columns=tuple(data["required_columns"]),
         )
-        self.feature_config = FeatureConfig(
-            forecast_horizon_hours=int(features["forecast_horizon_hours"]),
-            target_lags=tuple(features["target_lags"]),
-            rolling_windows=tuple(features["rolling_windows"]),
-            sensor_columns=tuple(features["sensor_columns"]),
-        )
+        self.feature_config = feature_config_from_dict(features)
         clustering = raw["clustering"]
         self.clustering_config = ClusteringConfig(
             n_clusters=int(clustering["n_clusters"]), features=tuple(clustering["features"])
         )
         self.feature_builder = CoolingLoadFeatureBuilder(self.data_config, self.feature_config)
         self.max_ffill_steps = int(raw.get("preprocessing", {}).get("max_ffill_steps", 3))
+        # Training clipped sensors to these bounds; inference must do the same.
+        self.clip_bounds = getattr(self.bundle, "sensor_clip_bounds", None)
         # One-hot columns created at training time tell us which buildings the
         # model has actually seen.
         self.known_buildings = frozenset(
@@ -62,9 +62,16 @@ class ForecastService:
                 f"{sorted(self.known_buildings)}."
             )
         frame[entity] = building_id
+        times = pd.to_datetime(frame[timestamp], utc=True)
+        span_hours = (times.max() - times.min()) / pd.Timedelta(hours=1)
+        if span_hours > MAX_HISTORY_HOURS:
+            raise ValueError(
+                f"Observations span {span_hours:.0f} hours; the limit is {MAX_HISTORY_HOURS}."
+            )
         # Same hourly grid as training: missing hours become explicit rows, so
         # a lag of 3 rows is always exactly 3 hours.
         frame = align_to_frequency(frame, self.data_config, self.max_ffill_steps)
+        frame = apply_clip_bounds(frame, self.data_config, self.clip_bounds)
         horizon = self.feature_config.forecast_horizon_hours
         step = pd.Timedelta(self.data_config.frequency)
         last_timestamp = frame[timestamp].max()

@@ -69,3 +69,19 @@ def test_duplicate_keys_keep_last_value(config):
     frame = _frame(times, cooling_load_kwh=[1.0, 9.0])
     aligned = align_to_frequency(frame, config.data)
     assert aligned["cooling_load_kwh"].tolist() == [9.0]
+
+
+def test_clip_bounds_come_from_the_training_period_only(config):
+    from cooling_load.preprocessing import apply_clip_bounds, fit_clip_bounds
+
+    times = pd.date_range("2025-01-01", periods=100, freq="h", tz="UTC")
+    flow = np.r_[np.full(70, 10.0), np.full(30, 500.0)]
+    frame = _frame(times, chilled_water_flow_m3h=flow)
+    bounds = fit_clip_bounds(frame, config.data, (0.0, 1.0), fit_fraction=0.7)
+    # The last 30 hours (validation/test) must not widen the bounds.
+    assert bounds["A"]["chilled_water_flow_m3h"] == [10.0, 10.0]
+    clipped = apply_clip_bounds(frame, config.data, bounds)
+    assert clipped["chilled_water_flow_m3h"].max() == 10.0
+    # Unknown buildings pass through unchanged.
+    other = apply_clip_bounds(frame.assign(building_id="Z"), config.data, bounds)
+    assert other["chilled_water_flow_m3h"].max() == 500.0

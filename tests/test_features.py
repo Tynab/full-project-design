@@ -62,3 +62,24 @@ def test_feature_builder_parses_timestamps_before_sorting():
     pd.testing.assert_series_equal(
         from_text["cooling_load_kwh_lag_3"], from_datetime["cooling_load_kwh_lag_3"]
     )
+
+
+def test_calendar_features_follow_the_local_clock():
+    from dataclasses import replace
+
+    config = load_config("configs/base.yaml")
+    raw = generate_synthetic_data(periods=220, buildings=("A",))
+    clean = preprocess_sensor_data(raw, config.data)
+    local = replace(config.features, calendar_timezone="Asia/Hong_Kong")
+    utc_rows = CoolingLoadFeatureBuilder(config.data, config.features).transform(
+        clean, drop_incomplete=False
+    )
+    hk_rows = CoolingLoadFeatureBuilder(config.data, local).transform(clean, drop_incomplete=False)
+    # Friday 17:00 UTC is Saturday 01:00 in Hong Kong.
+    moment = pd.Timestamp("2025-01-03 17:00", tz="UTC")
+    assert utc_rows.loc[utc_rows.timestamp.eq(moment), "is_weekend"].item() == 0
+    assert hk_rows.loc[hk_rows.timestamp.eq(moment), "is_weekend"].item() == 1
+    # Lags are untouched by the calendar time zone.
+    pd.testing.assert_series_equal(
+        utc_rows["cooling_load_kwh_lag_3"], hk_rows["cooling_load_kwh_lag_3"]
+    )

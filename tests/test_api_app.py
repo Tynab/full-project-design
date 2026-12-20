@@ -121,3 +121,16 @@ def test_s3_model_downloads_to_cache_path_with_checksum(
         "destination": cache,
         "sha": "abc123",
     }
+
+
+def test_model_built_with_other_scikit_learn_is_refused(
+    monkeypatch, tmp_path, trained_bundle, no_s3
+):
+    versions = {**trained_bundle.library_versions, "scikit-learn": "0.0.1"}
+    model_path = save_bundle(
+        replace(trained_bundle, library_versions=versions), tmp_path / "old.joblib"
+    )
+    monkeypatch.setenv("MODEL_PATH", str(model_path))
+    with pytest.raises(RuntimeError, match="scikit-learn"):
+        with TestClient(app):
+            pass

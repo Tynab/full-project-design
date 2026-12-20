@@ -77,6 +77,7 @@ def publish_model_bundle(
         "size_bytes": source.stat().st_size,
         "metrics": bundle.metrics,
         "feature_count": len(bundle.feature_columns),
+        "library_versions": getattr(bundle, "library_versions", None) or {},
     }
     put_args = {"ServerSideEncryption": server_side_encryption} if server_side_encryption else {}
     s3.put_object(

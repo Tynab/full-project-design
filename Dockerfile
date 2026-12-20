@@ -1,4 +1,5 @@
-FROM python:3.12-slim AS runtime
+# Digest pinned for reproducible builds; Dependabot (docker) proposes updates.
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -10,8 +11,10 @@ WORKDIR /app
 
 RUN addgroup --system app && adduser --system --ingroup app app
 
-COPY requirements-api.txt .
-RUN pip install --no-cache-dir -r requirements-api.txt
+# Exact versions with hashes: the model bundle is a pickle and must be loaded
+# with the library versions it was trained with. Regenerate with `make lock`.
+COPY requirements-api.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements-api.lock
 
 COPY configs configs
 COPY src src
